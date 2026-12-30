@@ -2,8 +2,10 @@
 
 #include <cxxabi.h>
 
+#include <cctype>
 #include <map>
 #include <memory>
+#include <string_view>
 
 std::unique_ptr<char, DemangledSymbolDeallocator> demangleSymbol(const char *abiName)
 {
@@ -81,6 +83,61 @@ std::span<const unsigned char> getDataForSymbol(const ProgramInfo &programInfo, 
     return {};
 }
 
+SplitSymbol splitDemangledSymbol(const std::string &symbol)
+{
+    // Find the parenthesis that opens the argument list, arguments can contain nested ones
+    auto startOfArgs = symbol.size();
+    int depth = 0;
+    for (auto i = symbol.rfind(')'); i != std::string::npos; i = i == 0 ? std::string::npos : i - 1)
+    {
+        if (symbol[i] == ')')
+        {
+            depth++;
+        }
+        else if (symbol[i] == '(' && --depth == 0)
+        {
+            startOfArgs = i;
+            break;
+        }
+    }
+
+    constexpr std::string_view operatorKeyword = "operator";
+    auto isIdentifier = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+
+    auto startOfName = std::string::npos;
+    depth = 0;
+    for (std::size_t i = 0; i < startOfArgs; ++i)
+    {
+        const char c = symbol[i];
+        if (c == '<' || c == '(' || c == '{')
+        {
+            depth++;
+        }
+        else if (c == '>' || c == ')' || c == '}')
+        {
+            depth--;
+        }
+        else if (depth == 0 && symbol.compare(i, 2, "::") == 0)
+        {
+            startOfName = i + 2;
+            i++;
+        }
+        else if (depth == 0 && symbol.compare(i, operatorKeyword.size(), operatorKeyword) == 0
+                 && (i == 0 || !isIdentifier(symbol[i - 1]))
+                 && !isIdentifier(symbol[i + operatorKeyword.size()]))
+        {
+            break; // the rest is an operator name, e.g. operator<, operator-> or operator ns::Type
+        }
+    }
+
+    if (startOfName == std::string::npos)
+    {
+        return {symbol, symbol, symbol.substr(0, startOfArgs)};
+    }
+
+    return {symbol.substr(0, startOfName - 2), symbol.substr(startOfName), symbol.substr(startOfName, startOfArgs - startOfName)};
+}
+
 Out parse(ProgramInfo &programInfo)
 {
     if (!programInfo.error.empty())
@@ -118,14 +175,17 @@ Out parse(ProgramInfo &programInfo)
 
     for (const auto& symbol : listOfVirtualClasses)
     {
-        auto symbolDemangledName = std::string(demangleSymbol(symbol.name.c_str()).get() + 11);
+        auto demangledSymbol = demangleSymbol(symbol.name.c_str());
+
+        // also remove "vtable for "
+        auto symbolDemangledName = demangledSymbol ? std::string(demangledSymbol.get() + 11) : symbol.name.c_str();
 
         auto symbolData = getDataForSymbol(programInfo, symbol);
         if (symbolData.empty())
         {
             if (symbol.section != 0)
             {
-                std::cout << "rVTable for " << symbolDemangledName << " is outside data" << std::endl;
+                std::cout << "VTable for " << symbolDemangledName << " is outside data" << std::endl;
             }
 
             continue;
@@ -222,23 +282,17 @@ Out parse(ProgramInfo &programInfo)
             else
             {
                 auto demangledSymbolPtr = demangleSymbol(functionSymbolName.c_str());
-                auto demangledSymbol = std::string(demangledSymbolPtr.get());
-                std::string name = demangledSymbol;
-                std::string shortName = demangledSymbol;
-                std::string nameSpace = demangledSymbol;
+                auto demangledSymbol = demangledSymbolPtr ? std::string(demangledSymbolPtr.get()) : functionSymbolName;
 
-                auto startOfName = demangledSymbol.rfind("::");
-                if (startOfName != std::string::npos)
+                // Thunks must have the same name as the function they point to, see shouldSkipWindowsFunction
+                constexpr std::string_view thunkPrefix = "non-virtual thunk to ";
+                const bool isThunk = functionSymbolName.starts_with("_ZTh");
+                if (isThunk && demangledSymbol.starts_with(thunkPrefix))
                 {
-                    name = name.substr(startOfName + 2);
-                    nameSpace.resize(startOfName);
+                    demangledSymbol.erase(0, thunkPrefix.size());
                 }
 
-                auto startOfArgs = demangledSymbol.rfind('(');
-                if (startOfArgs != std::string::npos)
-                {
-                    shortName = shortName.substr(startOfName + 2, startOfArgs - startOfName - 2);
-                }
+                auto [nameSpace, name, shortName] = splitDemangledSymbol(demangledSymbol);
 
                 FunctionInfo functionInfo;
 
@@ -248,15 +302,9 @@ Out parse(ProgramInfo &programInfo)
                 functionInfo.name = name;
                 functionInfo.shortName = shortName;
                 functionInfo.nameSpace = nameSpace;
-                functionInfo.isThunk = false;
+                functionInfo.isThunk = isThunk;
                 functionInfo.isMulti = functionSymbols.size() > 1;
                 functionInfo.classes.push_back(&classInfo);
-
-                if (functionSymbol.name.starts_with("_ZTh"))
-                {
-                    functionInfo.isThunk = true;
-                    functionInfo.name = demangledSymbol.substr(21); // remove "non-virtual thunk to" substring
-                }
 
                 out.functions.push_back(functionInfo);
                 functionInfoPtr = &out.functions.back();

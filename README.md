@@ -1,4 +1,4 @@
 # gamedata-gen
 
-* SourceMod gamedata gemerator
+* SourceMod gamedata generator
 * Based on https://github.com/asherkin/vtable

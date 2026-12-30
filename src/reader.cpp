@@ -46,7 +46,7 @@ LargeNumber& LargeNumber::operator=(unsigned long long i)
 
 bool LargeNumber::operator!=(const LargeNumber& other) const
 {
-    return high != other.high && low != other.low && isUnsigned != other.isUnsigned;
+    return high != other.high || low != other.low || isUnsigned != other.isUnsigned;
 }
 
 std::ostream& operator<<(std::ostream& os, const LargeNumber& number)
@@ -290,7 +290,7 @@ ProgramInfo process(char *image, std::size_t size)
             const char *name = elf_strptr(elf, stringTableIndex, symbol.st_name);
             if (!name)
             {
-                std::cerr << "Failed to symbol name for " + std::to_string(symbolIndex) + ". (" + std::string(elf_errmsg(-1)) + ")" << std::endl;
+                std::cerr << "Failed to get symbol name for " + std::to_string(symbolIndex) + ". (" + std::string(elf_errmsg(-1)) + ")" << std::endl;
                 continue;
             }
 
