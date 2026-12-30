@@ -1,14 +1,7 @@
 # gamedata-gen
 
-* SourceMod gamedata generator
-* Based on https://github.com/asherkin/vtable
+SourceMod gamedata generator. Reads vtables and member offsets from a Linux x86-64 library (`.so`) and fills in gamedata templates. Windows vtable offsets are derived from the Linux ones.
 
-## Tests
+Based on https://github.com/asherkin/vtable
 
-```sh
-cmake --preset linux-debug
-cmake --build --preset linux-debug
-ctest --preset linux-debug
-```
-
-GoogleTest is downloaded during configuration. Use `-DGAMEDATA_GEN_BUILD_TESTS=OFF` to skip the tests.
+See [USAGE.md](USAGE.md) for instructions.
