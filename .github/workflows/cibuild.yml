@@ -58,6 +58,10 @@ jobs:
       working-directory: ${{ env.source_dir }}
       run: cmake --build --preset ${{ env.preset_name }} --parallel --verbose
 
+    - name: Run tests
+      working-directory: ${{ env.source_dir }}
+      run: ctest --preset ${{ env.preset_name }}
+
     - name: Install executable
       run: cmake --install ${{ env.build_dir }}
 

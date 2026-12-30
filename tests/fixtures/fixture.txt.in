@@ -1,0 +1,17 @@
+"Offsets"
+{
+	"afterOverride"
+	{
+		"windows64"	"#VTableMethod.Derived::Derived::afterOverride().windows#"
+		"linux64"	"#VTableMethod.Derived::Derived::afterOverride().linux#"
+	}
+	"last"
+	{
+		"windows64"	"#VTableMethod.Derived::Derived::last(ns::Type).windows#"
+		"linux64"	"#VTableMethod.Derived::Derived::last(ns::Type).linux#"
+	}
+	"field2"
+	{
+		"linux64"	"#VTableField.Fields::field2#"
+	}
+}
