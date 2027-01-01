@@ -28,7 +28,9 @@ public:
         struct stat sb {};
         if(fstat(fd, &sb) == -1)
         {
-            throw std::runtime_error(fmt::format("stat failed for file \"{}\": {} (errno={}) ", path, strerror(errno), errno));
+            const auto error = errno; // closeFd can overwrite errno
+            closeFd(fd);
+            throw std::runtime_error(fmt::format("stat failed for file \"{}\": {} (errno={}) ", path, strerror(error), error));
         }
 
         auto file_size = static_cast<std::size_t>(sb.st_size);
@@ -48,7 +50,9 @@ public:
         {
             if(data == MAP_FAILED)
             {
-                throw std::runtime_error(fmt::format("mmap failed for file \"{}\": {} (errno={}) ", path, strerror(errno), errno));
+                const auto error = errno; // closeFd can overwrite errno
+                closeFd(fd);
+                throw std::runtime_error(fmt::format("mmap failed for file \"{}\": {} (errno={}) ", path, strerror(error), error));
             }
         }
 
@@ -60,34 +64,34 @@ public:
 
     ~mmapReader()
     {
-        assert(m_fd != -1);
-        assert(m_data);
-
-        if(m_mem_size != 0)
+        if(m_mem_size != 0 && m_data != nullptr)
         {
             auto res = madvise(reinterpret_cast<void*>(m_data), m_mem_size, MADV_DONTNEED | MADV_FREE);
             if(res == -1)
             {
-                std::cout << fmt::format("madvise failed: {} (errno={}) ", strerror(errno), errno);
+                std::cerr << fmt::format("madvise failed: {} (errno={})\n", strerror(errno), errno);
             }
 
             res = munmap(reinterpret_cast<void*>(m_data), m_mem_size);
             if(res != 0)
             {
-                std::cout << fmt::format("munmap failed with result {}: {} (errno={}) ", res, strerror(errno), errno);
+                std::cerr << fmt::format("munmap failed with result {}: {} (errno={})\n", res, strerror(errno), errno);
             }
         }
 
-        auto res = posix_fadvise(m_fd, 0, static_cast<off_t>(m_file_size), POSIX_FADV_DONTNEED); //POSIX_FADV_NOREUSE
-        if(res != 0)
+        if(m_fd != -1)
         {
-            std::cout << fmt::format("posix_fadvise failed: {} (errno={}) ", strerror(errno), errno);
-        }
+            auto res = posix_fadvise(m_fd, 0, static_cast<off_t>(m_file_size), POSIX_FADV_DONTNEED);
+            if(res != 0)
+            {
+                std::cerr << fmt::format("posix_fadvise failed: {} (errno={})\n", strerror(errno), errno);
+            }
 
-        res = ::close(m_fd);
-        if(res == -1)
-        {
-            std::cout << fmt::format("Failed to close file descriptor {}: {} (errno={}) ", m_fd, strerror(errno), errno);
+            res = ::close(m_fd);
+            if(res == -1)
+            {
+                std::cerr << fmt::format("Failed to close file descriptor {}: {} (errno={})\n", m_fd, strerror(errno), errno);
+            }
         }
     }
 
@@ -106,6 +110,15 @@ private:
     char *m_data{};
     std::size_t m_file_size{0};
     std::size_t m_mem_size{0};
+
+    void closeFd(int fd)
+    {
+        auto res = ::close(fd);
+        if(res == -1)
+        {
+            std::cerr << fmt::format("Failed to close file descriptor {}: {} (errno={})\n", fd, strerror(errno), errno);
+        }
+    };
 };
 
 int main(int argc, char *argv[])
@@ -138,7 +151,13 @@ int main(int argc, char *argv[])
 
     if (outputDirectoryPaths.empty() && !dumpOffsets && !dumpSignatures)
     {
-        std::cerr << fmt::format("Specify either --output or one of --dump_* options") << std::endl;
+        std::cerr << fmt::format("Specify either --output_dirs or one of --dump_* options") << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    if (!inputFilePaths.empty() && outputDirectoryPaths.empty())
+    {
+        std::cerr << fmt::format("--input_files requires --output_dirs") << std::endl;
         return EXIT_FAILURE;
     }
 

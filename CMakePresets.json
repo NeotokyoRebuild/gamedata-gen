@@ -49,5 +49,19 @@
     "displayName": "Linux Release",
     "configurePreset": "linux-release"
   }
+  ],
+  "testPresets": [
+  {
+    "name": "linux-debug",
+    "displayName": "Linux Debug",
+    "configurePreset": "linux-debug",
+    "output": {"outputOnFailure": true}
+  },
+  {
+    "name": "linux-release",
+    "displayName": "Linux Release",
+    "configurePreset": "linux-release",
+    "output": {"outputOnFailure": true}
+  }
   ]
 }

@@ -4,12 +4,13 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 
 struct FunctionOffsets
 {
     int linuxIndex;
-    int windowsIndex;
+    std::optional<int> windowsIndex;
 };
 
 using ClassNamespace = std::map<std::string, FunctionOffsets>;
@@ -39,17 +40,8 @@ Offsets prepareOffsets(const std::list<ClassInfo>& classes)
                 continue;
             }
 
-            if (!function.windowsIndex.has_value())
-            {
-                if (!function.name.starts_with('~'))
-                {
-                    std::cerr << fmt::format("Warning: function {} has no windowsIndex value", function.name) << std::endl;
-                }
-
-                continue;
-            }
-
-            vtables[function.nameSpace].emplace(function.name, FunctionOffsets{function.linuxIndex.value(), function.windowsIndex.value()});
+            // windowsIndex is missing for functions that MSVC doesn't put into the primary vtable
+            vtables[function.nameSpace].emplace(function.name, FunctionOffsets{function.linuxIndex.value(), function.windowsIndex});
         }
 
         offsets.emplace(class_.name, vtables);
@@ -61,13 +53,6 @@ Offsets prepareOffsets(const std::list<ClassInfo>& classes)
 std::optional<int> getVTableMethodOffset(Offsets offsets, const std::string& placeholder)
 {
     // placeholder example: CBasePlayer::CBaseEntity::AcceptInput(char const*, CBaseEntity*, CBaseEntity*, variant_t, int).windows
-    auto functionNameStartPos = placeholder.rfind("::");
-    if (functionNameStartPos == std::string::npos)
-    {
-        std::cerr << fmt::format("Error: incorrect format of symbol {} (missing \'::\' separator)", placeholder) << std::endl;
-        return std::nullopt;
-    }
-
     auto systemNameStartPos = placeholder.rfind('.');
     if (systemNameStartPos == std::string::npos)
     {
@@ -83,8 +68,7 @@ std::optional<int> getVTableMethodOffset(Offsets offsets, const std::string& pla
     }
 
     auto className = placeholder.substr(0, namespaceStartPos);
-    auto namespaceName = placeholder.substr(namespaceStartPos + 2, functionNameStartPos - namespaceStartPos - 2);
-    auto functionName = placeholder.substr(functionNameStartPos + 2, systemNameStartPos - functionNameStartPos - 2);
+    auto [namespaceName, functionName, functionShortName] = splitDemangledSymbol(placeholder.substr(namespaceStartPos + 2, systemNameStartPos - namespaceStartPos - 2));
     auto systemName = placeholder.substr(systemNameStartPos + 1);
 
     auto classVTablesIterator = offsets.find(className);
@@ -112,6 +96,11 @@ std::optional<int> getVTableMethodOffset(Offsets offsets, const std::string& pla
     const auto& function = functionIterator->second;
 
     auto isLinux = systemName == "linux";
+
+    if (!isLinux && !function.windowsIndex.has_value())
+    {
+        std::cerr << fmt::format("Error: function \'{}\' is not in the primary vtable of \'{}\' on Windows", functionName, className) << std::endl;
+    }
 
     return isLinux ? function.linuxIndex : function.windowsIndex;
 }
@@ -181,7 +170,7 @@ int writeGamedataFile(
 
         if (!std::filesystem::exists(outputFileDir))
         {
-            std::cerr << fmt::format("Error: failed to create {} directory", outputFileDir.string(), std::strerror(errno)) << std::endl;
+            std::cerr << fmt::format("Error: failed to create {} directory - {}", outputFileDir.string(), std::strerror(errno)) << std::endl;
             return EXIT_FAILURE;
         }
 
@@ -207,21 +196,21 @@ int writeGamedataFile(
                 if (endPos == startPos)
                 {
                     std::cerr << fmt::format("Error: input file {} contains only one \'#\' at line {}", inputFilePath.string(), lineNumber) << std::endl;
-                    return EINVAL;
+                    return EXIT_FAILURE;
                 }
 
                 auto placeholder = line.substr(startPos + 1, endPos - startPos - 1);
                 if (placeholder.empty())
                 {
                     std::cerr << fmt::format("Error: placeholder in input file {} at line {} is empty", inputFilePath.string(), lineNumber) << std::endl;
-                    return EINVAL;
+                    return EXIT_FAILURE;
                 }
 
                 auto entryTypeEndPos = placeholder.find('.');
                 if (entryTypeEndPos == std::string::npos)
                 {
                     std::cerr << fmt::format("Error: incorrect format of placeholder {} (missing \'.\' separator)", placeholder) << std::endl;
-                    return EINVAL;
+                    return EXIT_FAILURE;
                 }
 
                 auto entryType = placeholder.substr(0, entryTypeEndPos);
@@ -234,7 +223,7 @@ int writeGamedataFile(
                     if (!offset.has_value())
                     {
                         std::cerr << fmt::format("Error: failed to get vtable offset of placeholder {} from input file {} at line {}", placeholder, inputFilePath.string(), lineNumber) << std::endl;
-                        return EINVAL;
+                        return EXIT_FAILURE;
                     }
                     result = std::to_string(offset.value());
                 }
@@ -244,14 +233,14 @@ int writeGamedataFile(
                     if (!offset.has_value())
                     {
                         std::cerr << fmt::format("Error: failed to get member offset of placeholder {} from input file {} at line {}", placeholder, inputFilePath.string(), lineNumber) << std::endl;
-                        return EINVAL;
+                        return EXIT_FAILURE;
                     }
                     result = std::to_string(offset.value());
                 }
                 else
                 {
                     std::cerr << fmt::format("Error: unknown entryType {} in input file {} at line {}", entryType, inputFilePath.string(), lineNumber) << std::endl;
-                    return EINVAL;
+                    return EXIT_FAILURE;
                 }
 
                 line.replace(startPos, endPos - startPos + 1, result);

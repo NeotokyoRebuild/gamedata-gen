@@ -16,7 +16,7 @@ bool shouldSkipWindowsFunction(const ClassInfo &classInfo, std::size_t vtableInd
             auto functions = classInfo.vtables.at(n).functions;
             auto it = std::find_if(functions.begin(), functions.end(), [&functionInfo](const FunctionInfo *d)
             {
-                return d->isThunk && d->name == functionInfo.name;
+                return d->isThunk && d->name == functionInfo.name && d->nameSpace == functionInfo.nameSpace;
             });
 
             if (it != functions.end())

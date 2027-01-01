@@ -46,7 +46,7 @@ LargeNumber& LargeNumber::operator=(unsigned long long i)
 
 bool LargeNumber::operator!=(const LargeNumber& other) const
 {
-    return high != other.high && low != other.low && isUnsigned != other.isUnsigned;
+    return high != other.high || low != other.low || isUnsigned != other.isUnsigned;
 }
 
 std::ostream& operator<<(std::ostream& os, const LargeNumber& number)
@@ -187,18 +187,29 @@ ProgramInfo process(char *image, std::size_t size)
             Elf_Data* data = elf_getdata(elfScn, nullptr);
             if (data && data->d_size > 0)
             {
-                size_t entry_count = data->d_size / sizeof(VTableFieldOffsetDataRaw);
-                auto entries = static_cast<const VTableFieldOffsetDataRaw*>(data->d_buf);
+                auto buffer = static_cast<const char*>(data->d_buf);
 
-                for (size_t i = 0; i < entry_count; ++i)
+                size_t position = 0;
+                while (position + sizeof(VTableFieldOffsetDataRaw) <= data->d_size)
                 {
-#if 0
-                    std::cout << "VTableFieldOffsetData entry " << i << ":\n";
-                    std::cout << "  Class name: " << &image[entries[i].class_name_ptr] << "\n";
-                    std::cout << "  Member name: " << &image[entries[i].member_name_ptr] << "\n";
-                    std::cout << "  Offset: " << entries[i].offset << " (0x" << std::hex << entries[i].offset << std::dec << ")\n";
-#endif
-                    programInfo.vtableFieldDataEntries.emplace_back(&image[entries[i].class_name_ptr], &image[entries[i].member_name_ptr], entries[i].offset);
+                    VTableFieldOffsetDataRaw entry;
+                    memcpy(&entry, buffer + position, sizeof(entry));
+
+                    // The compiler can align the entries to more than 8 bytes, skip the zero padding between them
+                    if (entry.class_name_ptr == 0)
+                    {
+                        position += sizeof(entry.class_name_ptr);
+                        continue;
+                    }
+
+                    if (entry.class_name_ptr >= size || entry.member_name_ptr >= size)
+                    {
+                        programInfo.error = "Member offset entry points outside of the file.";
+                        return programInfo;
+                    }
+
+                    programInfo.vtableFieldDataEntries.emplace_back(&image[entry.class_name_ptr], &image[entry.member_name_ptr], entry.offset);
+                    position += sizeof(entry);
                 }
             }
         }
@@ -290,7 +301,7 @@ ProgramInfo process(char *image, std::size_t size)
             const char *name = elf_strptr(elf, stringTableIndex, symbol.st_name);
             if (!name)
             {
-                std::cerr << "Failed to symbol name for " + std::to_string(symbolIndex) + ". (" + std::string(elf_errmsg(-1)) + ")" << std::endl;
+                std::cerr << "Failed to get symbol name for " + std::to_string(symbolIndex) + ". (" + std::string(elf_errmsg(-1)) + ")" << std::endl;
                 continue;
             }
 

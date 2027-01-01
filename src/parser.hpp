@@ -12,6 +12,16 @@
 using DemangledSymbolDeallocator = std::function<void(char *mem)>;
 std::unique_ptr<char, DemangledSymbolDeallocator> demangleSymbol(const char *abiName);
 
+struct SplitSymbol
+{
+    std::string nameSpace; // CBaseEntity
+    std::string name; // EndTouch(CBaseEntity*)
+    std::string shortName; // EndTouch
+};
+
+// Ignores "::" inside of function and template arguments
+SplitSymbol splitDemangledSymbol(const std::string &symbol);
+
 std::span<const unsigned char> getDataForSymbol(const ProgramInfo &programInfo, const SymbolInfo &symbol);
 
 struct ClassInfo;
